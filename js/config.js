@@ -7,7 +7,7 @@ window.CONFIG = {
   // ---- データ保存 ----
   storageKey: "snsad_v3_sessions",
   // Googleスプレッドシートに送る場合は gas/Code.gs のWebアプリURLを入れる（空なら端末内保存のみ）
-  endpoint: "",
+  endpoint: "https://script.google.com/macros/s/AKfycbypccZ9mZ_-VCYCthRKX6CgRHpPHwa-rqYpWCtFxFbMY6PKDnB5zHTfbisriXIsKUitoQ/exec",
 
   // ---- 説明画面（カバーストーリー）----
   // 「広告」「プロモーション」という語は使わない（要求特性の対策）
