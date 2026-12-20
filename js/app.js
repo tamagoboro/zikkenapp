@@ -74,6 +74,9 @@
     if (location.protocol === "file:") warns.push("ファイルを直接開いています。動画ファイルは使わず、仮動画で動きます。本番はWebに公開したURLで実施してください。");
     if (!Common.Store.available()) warns.push("この環境では回答を保存できません（プライベートモード等）。通常のブラウザで開いてください。");
     if (!C.endpoint) warns.push("送信先（Googleスプレッドシート）が未設定です。回答はこの端末内にだけ保存されます。");
+    else if (window.__configSource === "cache") warns.push("スプレッドシートに接続できなかったため、前回読み込んだ設定・動画URLを使っています。");
+    else if (window.__configSource === "file") warns.push("スプレッドシートの設定・動画URLを読み込めませんでした。config.js の設定で動きます。");
+    if (C.endpoint && window.__configSource === "sheet") warns.push(`スプレッドシートから設定を読み込みました（動画URL登録済み：広告 ${C.patterns.filter((p) => /^https?:/.test(p.file)).length}/4本、通常投稿 ${C.fillers.filter((f) => /^https?:/.test(f.file)).length}/8本）。`);
     const el = h(`<section class="screen">
       <h1>実験のセットアップ</h1>
       <p class="note">研究者が入力してから、参加者に端末を渡してください。</p>
@@ -412,6 +415,12 @@
   }
 
   // ---------- 開始 ----------
-  const qp = parseInt(Q.get("pid"), 10);
-  if (qp >= 1) start(qp); else stepSetup();
+  // スプレッドシートの設定と動画URLを読み込んでから始める
+  (async () => {
+    if (C.endpoint) show(h(`<section class="screen"><p class="note">読み込み中…</p></section>`));
+    const rc = await Common.loadRemoteConfig();
+    window.__configSource = rc.source;
+    const qp = parseInt(Q.get("pid"), 10);
+    if (qp >= 1) start(qp); else stepSetup();
+  })();
 })();

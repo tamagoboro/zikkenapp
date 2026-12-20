@@ -7,6 +7,8 @@
   const COLORS = { 1: "#E4572E", 2: "#F2A18A", 3: "#1F2A44", 4: "#8A94A6" };
   let csvRows = null;
 
+  let sheetSessions = null;
+  Common.Auth.gate((tok) => { if (!tok) { const o = document.querySelector('#src option[value="sheet"]'); if (o) o.remove(); } });
   $("src").addEventListener("change", () => {
     $("simOpts").classList.toggle("hidden", $("src").value !== "sim");
     $("csvFile").classList.toggle("hidden", $("src").value !== "csv");
@@ -20,6 +22,7 @@
   function getRows() {
     const src = $("src").value;
     let sessions;
+    if (src === "sheet") { sessions = (sheetSessions || []).filter((s) => s.status === "complete" && !s.test_mode && !s.simulated); return { rows: norm(Cm.longRows(sessions)), sim: false }; }
     if (src === "csv") return { rows: csvRows ? norm(csvRows) : [], sim: csvRows ? csvRows.some((r) => r.simulated === "1") : false };
     if (src === "sim") sessions = Sim.generate({ n: +$("simN").value, effect: $("simEff").value, order: $("simOrder").value, seed: +$("simSeed").value });
     else sessions = Cm.Store.all().filter((s) => s.status === "complete" && (src === "real" ? !s.test_mode && !s.simulated : s.test_mode || s.simulated));
@@ -113,7 +116,13 @@
     return n === parts.length ? `<span class="badge ok">支持</span>` : n > 0 ? `<span class="badge part">一部支持</span>` : `<span class="badge no">不支持</span>`;
   }
 
-  function run() {
+  async function run() {
+    if ($("src").value === "sheet" && !sheetSessions) {
+      $("out").innerHTML = `<p class="note">スプレッドシートから読み込み中…</p>`;
+      const r = await Cm.Auth.fetchSessions();
+      if (!r.ok) { $("out").innerHTML = `<p class="warn">${r.error === "auth" ? "ログインの有効期限が切れました。再読み込みしてログインしてください。" : "スプレッドシートから読み込めませんでした。"}</p>`; return; }
+      sheetSessions = r.sessions || [];
+    }
     const { rows: all, sim } = getRows();
     const exN = $("exNoticed").checked, exS = $("exStall").checked, exR = $("exRecall").checked;
     let rows = all.filter((r) => r.status === undefined || r.status === "complete");

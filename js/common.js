@@ -129,15 +129,108 @@
 
   function stamp() { const d = new Date(); const p = (n) => String(n).padStart(2, "0"); return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}${p(d.getHours())}${p(d.getMinutes())}`; }
 
-  // Googleスプレッドシートへ送信（Apps Script）。失敗しても端末内には残る
-  async function send(session) {
-    if (!C.endpoint) return { ok: false, reason: "no_endpoint" };
+  // ---------- スプレッドシート（Apps Script）との通信 ----------
+  async function api(body, timeoutMs) {
+    if (!C.endpoint) return { ok: false, error: "no_endpoint" };
+    const ctl = new AbortController();
+    const to = setTimeout(() => ctl.abort(), timeoutMs || 20000);
     try {
-      await fetch(C.endpoint, { method: "POST", mode: "no-cors", headers: { "Content-Type": "text/plain;charset=utf-8" },
-        body: JSON.stringify({ session, long: longRows([session]), feed: feedRows([session]) }) });
-      return { ok: true };
-    } catch (e) { return { ok: false, reason: String(e) }; }
+      const res = await fetch(C.endpoint, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(body), signal: ctl.signal });
+      return await res.json();
+    } catch (e) { return { ok: false, error: String(e) }; }
+    finally { clearTimeout(to); }
   }
 
-  window.Common = { Store, longRows, wideRows, feedRows, toCSV, parseCSV, download, stamp, send, mean, patternInfo };
+  // 実験結果を送信。失敗しても端末内には残る（管理画面から再送できる）
+  async function send(session) {
+    if (!C.endpoint) return { ok: false, reason: "no_endpoint" };
+    const body = { action: "submit", session, long: longRows([session]), feed: feedRows([session]) };
+    const r = await api(body);
+    if (r.ok) return { ok: true };
+    // 応答が読めない環境向けの予備（送信だけ行う）
+    try { await fetch(C.endpoint, { method: "POST", mode: "no-cors", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(body) }); return { ok: true, unconfirmed: true }; }
+    catch (e) { return { ok: false, reason: String(e) }; }
+  }
+
+  // Googleドライブの共有リンクを、動画として読み込めるURLに直す
+  function videoUrl(u) {
+    if (!u) return "";
+    const m = String(u).match(/drive\.google\.com\/(?:file\/d\/|open\?id=|uc\?(?:export=\w+&)?id=)([\w-]+)/);
+    return m ? `https://drive.google.com/uc?export=download&id=${m[1]}` : String(u).trim();
+  }
+
+  // スプレッドシートの settings / videos を CONFIG に反映（前回分は端末に保存して、通信できないときに使う）
+  function applyRemote(rc) {
+    if (!rc || !rc.ok) return false;
+    const s = rc.settings || {}, v = rc.videos || {};
+    ["studyTitle", "researcher", "contact"].forEach((k) => { if (s[k]) C[k] = String(s[k]); });
+    if (s.estimatedMinutes) C.estimatedMinutes = Number(s.estimatedMinutes) || C.estimatedMinutes;
+    if (s.timeLimitSec) C.feed.timeLimitSec = Number(s.timeLimitSec) || C.feed.timeLimitSec;
+    if (s.adLabel) C.feed.adLabel = String(s.adLabel);
+    C.patterns.forEach((p) => { const r = v["p" + p.pattern]; if (r) { if (r.url) p.file = videoUrl(r.url); if (r.thumb) p.thumb = videoUrl(r.thumb); } });
+    C.fillers.forEach((f) => { const r = v[f.id]; if (r && r.url) f.file = videoUrl(r.url); });
+    if (v.practice && v.practice.url) C.practice.file = videoUrl(v.practice.url);
+    C._remote = rc.fetched_at || true;
+    return true;
+  }
+  async function loadRemoteConfig() {
+    if (!C.endpoint) return { source: "file" };
+    const key = C.storageKey + "_remote_config";
+    try {
+      const ctl = new AbortController(); const to = setTimeout(() => ctl.abort(), 6000);
+      const res = await fetch(C.endpoint + (C.endpoint.includes("?") ? "&" : "?") + "action=config", { signal: ctl.signal });
+      clearTimeout(to);
+      const rc = await res.json();
+      if (applyRemote(rc)) { try { localStorage.setItem(key, JSON.stringify(rc)); } catch (e) {} return { source: "sheet" }; }
+    } catch (e) {}
+    try { if (applyRemote(JSON.parse(localStorage.getItem(key) || "null"))) return { source: "cache" }; } catch (e) {}
+    return { source: "file" };
+  }
+
+  // ---------- 研究者ログイン（管理画面・分析ページ） ----------
+  const TOKEN_KEY = "snsad_token";
+  const Auth = {
+    token() { try { const t = JSON.parse(sessionStorage.getItem(TOKEN_KEY) || "null"); return t && t.exp > Date.now() ? t : null; } catch (e) { return null; } },
+    async login(username, password) {
+      const r = await api({ action: "login", username, password });
+      if (r.ok) sessionStorage.setItem(TOKEN_KEY, JSON.stringify({ token: r.token, user: r.username, exp: Date.now() + (r.expires_in - 60) * 1000 }));
+      return r;
+    },
+    logout() { const t = Auth.token(); if (t) api({ action: "logout", token: t.token }); sessionStorage.removeItem(TOKEN_KEY); },
+    async fetchSessions() {
+      const t = Auth.token(); if (!t) return { ok: false, error: "auth" };
+      const r = await api({ action: "data", token: t.token }, 60000);
+      if (!r.ok && r.error === "auth") sessionStorage.removeItem(TOKEN_KEY);
+      return r;
+    },
+    // ページ全体をログイン画面で隠す。endpoint 未設定なら端末内モードで通す
+    gate(onReady) {
+      if (!C.endpoint) {
+        const b = document.createElement("div"); b.className = "warn noprint";
+        b.textContent = "送信先（config.js の endpoint）が未設定のため、ログインなしの端末内モードで動いています。スプレッドシートと連携すると、研究者ログインが必要になります。";
+        document.querySelector(".wide").prepend(b); onReady(null); return;
+      }
+      const t = Auth.token();
+      if (t) { onReady(t); return; }
+      const wrap = document.querySelector(".wide"); wrap.style.display = "none";
+      const box = document.createElement("div");
+      box.className = "screen";
+      box.innerHTML = `<h1>研究者ログイン</h1><p class="note">スプレッドシートに登録したユーザー名とパスワードを入力してください。</p>
+        <div class="field"><label for="lu">ユーザー名</label><input id="lu" type="text" autocomplete="username"></div>
+        <div class="field"><label for="lp">パスワード</label><input id="lp" type="password" autocomplete="current-password"></div>
+        <div id="lerr" class="warn hidden"></div><button class="btn" id="lgo">ログイン</button>`;
+      document.body.prepend(box);
+      const go = async () => {
+        const btn = box.querySelector("#lgo"); btn.disabled = true; btn.textContent = "確認中…";
+        const r = await Auth.login(box.querySelector("#lu").value.trim(), box.querySelector("#lp").value);
+        btn.disabled = false; btn.textContent = "ログイン";
+        if (r.ok) { box.remove(); wrap.style.display = ""; onReady(Auth.token()); }
+        else { const e = box.querySelector("#lerr"); e.textContent = r.error && r.error.length < 80 ? r.error : "ログインできませんでした（通信を確認してください）"; e.classList.remove("hidden"); }
+      };
+      box.querySelector("#lgo").addEventListener("click", go);
+      box.querySelector("#lp").addEventListener("keydown", (e) => { if (e.key === "Enter") go(); });
+    },
+  };
+
+  window.Common = { Store, longRows, wideRows, feedRows, toCSV, parseCSV, download, stamp, send, api, mean, patternInfo, videoUrl, loadRemoteConfig, Auth };
 })();
