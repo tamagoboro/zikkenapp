@@ -136,8 +136,12 @@
     const to = setTimeout(() => ctl.abort(), timeoutMs || 20000);
     try {
       const res = await fetch(C.endpoint, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(body), signal: ctl.signal });
-      return await res.json();
-    } catch (e) { return { ok: false, error: String(e) }; }
+      const text = await res.text();
+      try { return JSON.parse(text); }
+      catch (e) { return { ok: false, error: "Apps Script から想定外の応答がありました。デプロイの「アクセスできるユーザー」が「全員」になっているか確認してください。", detail: text.slice(0, 200) }; }
+    } catch (e) {
+      return { ok: false, error: "スプレッドシート（Apps Script）につながりません。①デプロイの「アクセスできるユーザー」が「全員」か ②Code.gs を直したあと「新バージョン」でデプロイし直したか を確認してください。", detail: String(e) };
+    }
     finally { clearTimeout(to); }
   }
 
@@ -225,7 +229,7 @@
         const r = await Auth.login(box.querySelector("#lu").value.trim(), box.querySelector("#lp").value);
         btn.disabled = false; btn.textContent = "ログイン";
         if (r.ok) { box.remove(); wrap.style.display = ""; onReady(Auth.token()); }
-        else { const e = box.querySelector("#lerr"); e.textContent = r.error && r.error.length < 80 ? r.error : "ログインできませんでした（通信を確認してください）"; e.classList.remove("hidden"); }
+        else { const e = box.querySelector("#lerr"); e.textContent = (r.error || "ログインできませんでした") + (r.detail ? `（詳細：${r.detail}）` : ""); e.classList.remove("hidden"); }
       };
       box.querySelector("#lgo").addEventListener("click", go);
       box.querySelector("#lp").addEventListener("keydown", (e) => { if (e.key === "Enter") go(); });

@@ -156,9 +156,14 @@ function userOf_(token) { return token ? CacheService.getScriptCache().get("tok_
 
 // ---------------- 受け取り ----------------
 function doGet(e) {
-  const action = (e && e.parameter && e.parameter.action) || "";
-  if (action === "config") return json_(publicConfig_());
-  return ContentService.createTextOutput("OK: SNS ad experiment endpoint");
+  try {
+    const action = (e && e.parameter && e.parameter.action) || "";
+    if (action === "config") return json_(publicConfig_());
+    if (action === "ping") return json_({ ok: true, message: "つながっています", sheet: ss_().getName() });
+    return ContentService.createTextOutput("OK: SNS ad experiment endpoint");
+  } catch (err) {
+    return json_({ ok: false, error: "Apps Script のエラー：" + String(err) });
+  }
 }
 
 // 参加者の画面が読む設定（パスワードなどは含めない）
@@ -173,6 +178,10 @@ function publicConfig_() {
 }
 
 function doPost(e) {
+  try { return doPost_(e); }
+  catch (err) { return json_({ ok: false, error: "Apps Script のエラー：" + String(err) }); }
+}
+function doPost_(e) {
   let data;
   try { data = JSON.parse(e.postData.contents); } catch (err) { return json_({ ok: false, error: "bad json" }); }
   const action = data.action || (data.session ? "submit" : "");
