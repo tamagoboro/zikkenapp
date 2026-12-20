@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>管理画面｜SNSショート動画広告 視聴実験</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div class="wide">
+  <h1>データ管理画面</h1>
+  <p class="note">この端末に保存された回答の確認・書き出し・削除を行います。参加者には見せないでください。</p>
+
+  <div class="kpis" id="kpis"></div>
+
+  <h2>書き出し</h2>
+  <div class="toolbar">
+    <label><input type="checkbox" id="incTest"> テスト・自動操作のデータも含める</label>
+    <label><input type="checkbox" id="incPartial"> 途中終了も含める</label>
+  </div>
+  <div class="toolbar">
+    <button class="tb primary" id="csvLong">縦長CSV（1試行＝1行）</button>
+    <button class="tb" id="csvWide">横長CSV（1人＝1行）</button>
+    <button class="tb" id="csvFeed">フィード全ログCSV</button>
+    <button class="tb" id="jsonOut">バックアップ（JSON）</button>
+    <label class="tb">JSONを読み込む<input type="file" id="jsonIn" accept=".json" hidden></label>
+    <a class="tb" href="analysis.html">分析ページへ</a>
+  </div>
+
+  <h2>自動操作（シミュレーション）</h2>
+  <p class="note">仮想の参加者を作って、システム全体や分析の動作を確認できます。作ったデータには simulated=1 が付き、本番データの書き出しには含まれません。</p>
+  <div class="toolbar">
+    人数 <input type="number" id="simN" value="40" min="4" step="4" style="width:80px">
+    仮説どおりの効果 <select id="simEff"><option value="none">なし</option><option value="small">小</option><option value="medium" selected>中</option><option value="large">大</option></select>
+    提示順 <select id="simOrder"><option value="latin">ラテン方格</option><option value="random">完全ランダム</option></select>
+    乱数シード <input type="number" id="simSeed" value="1" style="width:80px">
+    <button class="tb primary" id="simFast">高速生成</button>
+    <a class="tb" href="index.html?test=1&auto=1" target="_blank">画面を自動操作（1人分）</a>
+  </div>
+
+  <h2>保存されている回答</h2>
+  <div class="toolbar">
+    <button class="tb" id="resend">未送信をまとめて再送</button>
+    <button class="tb danger" id="delTest">テスト・自動操作のデータを削除</button>
+    <button class="tb danger" id="delAll">すべて削除</button>
+  </div>
+  <div class="scroll"><table class="data" id="tbl"></table></div>
+</div>
+<script src="js/config.js"></script>
+<script src="js/common.js"></script>
+<script src="js/sim.js"></script>
+<script>
+(function () {
+  const S = Common.Store, $ = (id) => document.getElementById(id);
+  function filtered() {
+    return S.all().filter((s) => ($("incTest").checked || (!s.test_mode && !s.simulated)) && ($("incPartial").checked || s.status === "complete"));
+  }
+  function render() {
+    const all = S.all();
+    const real = all.filter((s) => !s.test_mode && !s.simulated);
+    const kp = [
+      ["本番・完了", real.filter((s) => s.status === "complete").length],
+      ["本番・途中終了", real.filter((s) => s.status !== "complete").length],
+      ["テスト・自動操作", all.length - real.length],
+      ["未送信（本番・完了）", real.filter((s) => s.status === "complete" && !s.sent).length],
+    ];
+    $("kpis").innerHTML = kp.map(([k, v]) => `<div class="kpi">${k}<b>${v}</b></div>`).join("");
+    const groups = [1, 2, 3, 4].map((g) => real.filter((s) => s.status === "complete" && s.group === g).length);
+    $("kpis").innerHTML += `<div class="kpi">グループ別（完了）<b style="font-size:18px">G1:${groups[0]} G2:${groups[1]} G3:${groups[2]} G4:${groups[3]}</b></div>`;
+    const rows = all.slice().reverse();
+    $("tbl").innerHTML = `<tr><th>参加者ID</th><th>グループ</th><th>状態</th><th>種別</th><th>送信</th><th>開始</th><th class="num">広告スキップ</th><th class="num">フィード秒</th><th></th></tr>` +
+      rows.map((s) => {
+        const ads = (s.feed || []).filter((f) => f.kind === "ad");
+        const kind = s.simulated ? "シミュレーション" : s.test_mode ? "テスト" : "本番";
+        const st = s.status === "complete" ? `<span class="badge ok">完了</span>` : `<span class="badge part">途中</span>`;
+        return `<tr><td>${s.pid}</td><td>G${s.group}</td><td>${st}</td><td>${kind}</td><td>${s.sent ? "済" : "—"}</td><td>${(s.started_at || "").replace("T", " ").slice(0, 16)}</td>
+          <td class="num">${ads.filter((a) => a.skipped).length}/${ads.length}</td><td class="num">${s.feed_seconds ? s.feed_seconds.toFixed(0) : "—"}</td>
+          <td><button class="tb" data-del="${s.session_id}">削除</button></td></tr>`;
+      }).join("");
+    $("tbl").querySelectorAll("[data-del]").forEach((b) => b.addEventListener("click", () => { if (confirm("この回答を削除しますか？")) { S.remove(b.dataset.del); render(); } }));
+  }
+  $("csvLong").onclick = () => Common.download(`sns_ad_long_${Common.stamp()}.csv`, Common.toCSV(Common.longRows(filtered())));
+  $("csvWide").onclick = () => Common.download(`sns_ad_wide_${Common.stamp()}.csv`, Common.toCSV(Common.wideRows(filtered())));
+  $("csvFeed").onclick = () => Common.download(`sns_ad_feed_${Common.stamp()}.csv`, Common.toCSV(Common.feedRows(filtered())));
+  $("jsonOut").onclick = () => Common.download(`sns_ad_backup_${Common.stamp()}.json`, JSON.stringify(S.all(), null, 1), "application/json");
+  $("jsonIn").onchange = async (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    try { const arr = JSON.parse(await f.text()); arr.forEach((s) => S.upsert(s)); alert(`${arr.length}件を読み込みました`); render(); } catch (err) { alert("読み込めませんでした: " + err); }
+  };
+  $("simFast").onclick = () => {
+    const existing = S.all().filter((s) => s.simulated).length;
+    const arr = Sim.generate({ n: +$("simN").value, effect: $("simEff").value, order: $("simOrder").value, seed: +$("simSeed").value, startId: 1 });
+    arr.forEach((s) => S.upsert(s));
+    alert(`${arr.length}人分の仮想データを作りました（シードが同じなら上書き）。`); render();
+  };
+  $("resend").onclick = async () => {
+    if (!CONFIG.endpoint) { alert("config.js の endpoint が未設定です"); return; }
+    const todo = S.all().filter((s) => s.status === "complete" && !s.sent && !s.test_mode && !s.simulated);
+    let ok = 0; for (const s of todo) { const r = await Common.send(s); if (r.ok) { s.sent = true; S.upsert(s); ok++; } }
+    alert(`${ok}/${todo.length}件を送信しました`); render();
+  };
+  $("delTest").onclick = () => { if (confirm("テスト・自動操作のデータを削除しますか？")) { S.saveAll(S.all().filter((s) => !s.test_mode && !s.simulated)); render(); } };
+  $("delAll").onclick = () => { if (confirm("本番データも含めてすべて削除します。先にCSVかJSONで書き出しましたか？") && confirm("本当に削除しますか？元に戻せません。")) { S.saveAll([]); render(); } };
+  render();
+})();
+</script>
+</body>
+</html>

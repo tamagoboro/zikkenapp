@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <title>自動テスト</title>
+  <link rel="stylesheet" href="../css/style.css">
+</head>
+<body>
+<div class="wide">
+  <h1>自動テスト</h1>
+  <p class="note">統計関数を既知の値（統計表・手計算）と照合し、CSVの列や提示順を確認します。コードを直したら、全件 PASS になるか確かめてください。</p>
+  <p id="summary" style="font-weight:700"></p>
+  <table class="data" id="t"><tr><th>テスト</th><th>期待値</th><th>結果</th><th></th></tr></table>
+</div>
+<script src="../js/config.js"></script>
+<script src="../js/common.js"></script>
+<script src="../js/stats.js"></script>
+<script src="../js/sim.js"></script>
+<script>
+(function () {
+  const rows = []; let pass = 0, fail = 0;
+  function near(name, got, exp, tol) {
+    const ok = Math.abs(got - exp) <= (tol ?? 1e-3);
+    rows.push([name, exp, got, ok]); ok ? pass++ : fail++;
+  }
+  function eq(name, got, exp) { const ok = JSON.stringify(got) === JSON.stringify(exp); rows.push([name, JSON.stringify(exp), JSON.stringify(got), ok]); ok ? pass++ : fail++; }
+
+  // t分布・F分布・χ²分布（統計表の値）
+  near("t(10)=2.228 の両側p", Stats.pT2(2.228, 10), 0.05, 2e-4);
+  near("t(30)=2.042 の両側p", Stats.pT2(2.042, 30), 0.05, 2e-4);
+  near("F(1,10)=4.965 のp", Stats.pF(4.965, 1, 10), 0.05, 2e-4);
+  near("F(3,20)=3.098 のp", Stats.pF(3.098, 3, 20), 0.05, 2e-4);
+  near("χ²(1)=3.841 のp", Stats.pChi2(3.841, 1), 0.05, 2e-4);
+  near("χ²(3)=7.815 のp", Stats.pChi2(7.815, 3), 0.05, 2e-4);
+
+  // 対応のある t 検定（手計算：差 = 1,2,3,4,5 → 平均3, SD1.5811, t=4.2426, df=4）
+  const pt = Stats.pairedT([2, 4, 6, 8, 10], [1, 2, 3, 4, 5]);
+  near("対応のある t 値", pt.t, 4.2426, 1e-3); eq("対応のある t の自由度", pt.df, 4);
+  near("対応のある t のp（t(4)=4.2426）", pt.p, 0.01324, 2e-4);
+
+  // 2×2反復測定ANOVA：F = (対比の t)²
+  const cells = [{ a1b1: 5, a1b2: 4, a2b1: 3, a2b2: 3 }, { a1b1: 6, a1b2: 4, a2b1: 4, a2b2: 3 }, { a1b1: 5, a1b2: 5, a2b1: 3, a2b2: 2 }, { a1b1: 7, a1b2: 5, a2b1: 4, a2b2: 4 }, { a1b1: 6, a1b2: 4, a2b1: 3, a2b2: 3 }];
+  const an = Stats.rmAnova2x2(cells);
+  const cA = cells.map((c) => c.a1b1 + c.a1b2 - c.a2b1 - c.a2b2);
+  const tA = Stats.mean(cA) / (Stats.sd(cA) / Math.sqrt(cA.length));
+  near("ANOVA 主効果A の F = t²", an.A.F, tA * tA, 1e-9);
+  near("ANOVA 主効果A の η²p = F/(F+df2)", an.A.eta2p, an.A.F / (an.A.F + 4), 1e-9);
+
+  // クロンバックのα（手計算例：3項目×5人 → α = 0.9 付近）
+  const it1 = [4, 5, 3, 2, 5], it2 = [4, 4, 3, 2, 5], it3 = [5, 5, 2, 3, 4];
+  const k = 3, sumVar = [it1, it2, it3].reduce((p, a) => p + Stats.variance(a), 0), tot = it1.map((_, i) => it1[i] + it2[i] + it3[i]);
+  near("クロンバックのα", Stats.cronbachAlpha([it1, it2, it3]).alpha, (k / (k - 1)) * (1 - sumVar / Stats.variance(tot)), 1e-9);
+
+  // コクランのQ（全員同じ → Q=0）
+  near("コクランのQ（条件差なし→0）", Stats.cochranQ([[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]).Q, 0, 1e-9);
+  near("コクランのQ（手計算 Q=9）", Stats.cochranQ([[1, 1, 0, 0], [1, 1, 0, 0], [1, 1, 0, 0]]).Q, 9, 1e-9);
+
+  // 重回帰（y = 1 + 2x、完全一致）
+  const reg = Stats.ols([3, 5, 7, 9.0001, 11], [[1], [2], [3], [4], [5]], ["x"]);
+  near("重回帰の傾き", reg.coef[1].b, 2, 1e-3);
+
+  // ラテン方格：各位置に各パターンが1回、直前の組み合わせ12通りが1回ずつ
+  const L = CONFIG.latinSquare;
+  eq("各位置に1回ずつ", [0, 1, 2, 3].map((i) => [1, 2, 3, 4].map((g) => L[g][i]).sort().join("")), ["1234", "1234", "1234", "1234"]);
+  const pairs = new Set(); [1, 2, 3, 4].forEach((g) => { for (let i = 0; i < 3; i++) pairs.add(L[g][i] + ">" + L[g][i + 1]); });
+  eq("直前の組み合わせが12通り（Williams型）", pairs.size, 12);
+
+  // CSV の列とシミュレーション
+  const sims = Sim.generate({ n: 8, effect: "medium", seed: 3 });
+  const long = Common.longRows(sims);
+  eq("縦長CSV：8人×4試行", long.length, 32);
+  ["pid", "group", "position", "pattern", "performer", "hook", "skipped", "watch_time_sec", "av_mean", "pi_mean", "mc_ugc", "mc_hook", "recall", "feed_position", "baseline_skip_rate", "flavor_pref"].forEach((c) => eq("縦長CSVに列 " + c, c in long[0], true));
+  eq("広告はフィードの3・6・9・12本目", [...new Set(long.map((r) => r.feed_position))].sort((a, b) => a - b), [3, 6, 9, 12]);
+  eq("横長CSV：8人", Common.wideRows(sims).length, 8);
+  const csv = Common.toCSV(long);
+  eq("CSVの読み戻し", Common.parseCSV(csv).length, 32);
+
+  document.getElementById("summary").textContent = `${pass} 件 PASS ／ ${fail} 件 FAIL`;
+  document.getElementById("summary").style.color = fail ? "#E4572E" : "#1B6E3A";
+  document.getElementById("t").innerHTML += rows.map(([n, e, g, ok]) => `<tr><td>${n}</td><td>${e}</td><td>${typeof g === "number" ? g.toFixed(5) : g}</td><td>${ok ? '<span class="badge ok">PASS</span>' : '<span class="badge part">FAIL</span>'}</td></tr>`).join("");
+  document.body.dataset.done = fail ? "fail" : "pass";
+})();
+</script>
+</body>
+</html>

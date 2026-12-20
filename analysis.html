@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>分析結果｜SNSショート動画広告 視聴実験</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div class="wide">
+  <h1>分析結果</h1>
+  <p class="note">2（演者：UGC風／企業公式風）×2（冒頭フック：あり／なし）の参加者内計画。混合モデル・生存分析（Cox回帰）は <code>analysis/analysis.R</code> で行います。</p>
+
+  <div class="card noprint">
+    <div class="toolbar">
+      データ
+      <select id="src">
+        <option value="real">本番データ（この端末）</option>
+        <option value="test">テスト・自動操作のデータ（この端末）</option>
+        <option value="sim">その場でシミュレーション</option>
+        <option value="csv">縦長CSVを読み込む</option>
+      </select>
+      <span id="simOpts" class="hidden">
+        人数 <input type="number" id="simN" value="40" min="4" step="4" style="width:70px">
+        効果 <select id="simEff"><option value="none">なし</option><option value="small">小</option><option value="medium" selected>中</option><option value="large">大</option></select>
+        提示順 <select id="simOrder"><option value="latin">ラテン方格</option><option value="random">完全ランダム</option></select>
+        シード <input type="number" id="simSeed" value="1" style="width:70px">
+      </span>
+      <input type="file" id="csvFile" accept=".csv" class="hidden">
+    </div>
+    <div class="toolbar">
+      除外：
+      <label><input type="checkbox" id="exStall"> 読み込み停止があった試行</label>
+      <label><input type="checkbox" id="exNoticed"> 目的に「はっきり」気づいた人</label>
+      <label><input type="checkbox" id="exRecall"> 評価は「見た覚えあり」の試行のみ</label>
+      <button class="tb primary" id="run">分析する</button>
+      <button class="tb" onclick="window.print()">印刷・PDF保存</button>
+    </div>
+  </div>
+  <div id="out"></div>
+</div>
+<script src="js/config.js"></script>
+<script src="js/common.js"></script>
+<script src="js/stats.js"></script>
+<script src="js/sim.js"></script>
+<script src="js/analysis.js"></script>
+</body>
+</html>
